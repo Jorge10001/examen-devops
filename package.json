@@ -8,6 +8,5 @@
     "test": "node --test",
     "build": "node build.mjs",
     "start": "node --env-file-if-exists=.env.local server/local.mjs"
-  },
-  "dependencies": {}
+  }
 }
