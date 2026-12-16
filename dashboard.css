@@ -71,6 +71,8 @@ small {font-size:.83rem;color:var(--muted);font-weight:450}
 #capacity {margin:22px 0 8px;font-weight:500;font-size:.86rem}
 .meter {width:min(100%,320px);height:6px;background:#ffffff38;border-radius:10px}
 .meter div {border-radius:inherit;height:100%;background:#64eed1;transition:width .3s}
+.meter.near-full div {background:#ffd166}
+.meter.full div {background:#ff7b7b}
 #stats {display:grid;grid-template-columns:repeat(3,1fr);padding:22px 0;border-bottom:1px solid var(--line)}
 .stat {gap:13px;padding:0 10%;border-left:1px solid var(--line)}
 .stat:first-child {border:0}
@@ -100,6 +102,11 @@ code {font:500 .82rem ui-monospace,Consolas,monospace;color:#53607b}
 .badge::before {content:"";width:6px;height:6px;border-radius:50%;background:#e2a021}
 .badge.green {background:#e3f8ee;color:#09634b}
 .badge.green::before {background:#17ab7d}
+.badge.red {background:#fde7e7;color:#9b2c2c}
+.badge.red::before {background:#d43e4e}
+.danger {background:#a42b3b}
+.danger:hover:not(:disabled) {background:#861f2e}
+.cancelledNote {padding:12px;border-radius:9px;background:#fde7e7;color:#9b2c2c;font-size:.9rem}
 .roster footer {margin-top:14px}
 .pages button {min-height:31px;padding:6px}
 .mobileCode {display:none}
