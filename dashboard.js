@@ -52,21 +52,23 @@ function action(text, cls, callback, mark) {
 }
 function sample() {
   const events = [
-    ['e1', 'Encuentro de software libre', '2026-12-18', 12],
-    ['e2', 'Taller de APIs', '2026-12-21', 20],
-    ['e3', 'Laboratorio de diseño', '2027-01-07', 16]
-  ].map(([id, name, date, capacity]) => ({id, name, date, capacity}))
+    ['e1', 'Encuentro de software libre', '2026-12-18', '09:00', '12:00', 12],
+    ['e2', 'Taller de APIs', '2026-12-21', '14:00', '16:30', 20],
+    ['e3', 'Laboratorio de diseño', '2027-01-07', '10:00', '13:00', 16]
+  ].map(([id, name, date, startTime, endTime, capacity]) => ({id, name, date, startTime, endTime, capacity}))
   const names = ['Equipo Ámbar', 'Equipo Índigo', 'Equipo Lima', 'Equipo Coral', 'Equipo Menta',
     'Equipo Ónix', 'Equipo Nube', 'Equipo Sol', 'Equipo Río', 'Equipo Arena', 'Equipo Azul']
   const tickets = names.map((name, i) => ({
     name, id: 't' + i, eventId: i < 8 ? 'e1' : 'e2', code: 'PASE-2026' + (1041 + i),
-    checkedIn: [0, 3, 4, 8].includes(i)
+    checkedIn: [0, 3, 4, 8].includes(i), cancelled: false
   }))
   return {events, tickets}
 }
 const fold = str => str.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
 const asDate = date => new Date(date + 'T12:00:00')
 const dateLabel = date => asDate(date).toLocaleDateString('es-EC', {dateStyle: 'long'})
+const timeLabel = time => String(time ?? '').slice(0, 5)
+const timeRange = item => timeLabel(item.startTime) + '–' + timeLabel(item.endTime)
 const matches = (entry, query) => fold(entry).includes(fold(query))
 const uid = () => crypto.randomUUID()
 const size = 6
@@ -76,6 +78,7 @@ let page = 0
 let saving = false
 const event = () => data.events.find(entry => entry.id === current)
 const ticketsOf = id => data.tickets.filter(item => item.eventId === id)
+const activeTicketsOf = id => ticketsOf(id).filter(item => !item.cancelled)
 const dialog = get('dialog')
 get('close').onclick = () => { if (!saving) dialog.close() }
 dialog.oncancel = e => { if (saving) e.preventDefault() }
@@ -94,7 +97,7 @@ function renderEvents() {
     date.append(el('strong', '', String(asDate(item.date).getDate())),
       el('small', '', asDate(item.date).toLocaleDateString('es-EC', {month:'short'}).replace('.', '')))
     const info = el('span', 'summary')
-    info.append(el('strong', '', item.name), el('small', '', ticketsOf(item.id).length + ' de ' + item.capacity + ' cupos'))
+    info.append(el('strong', '', item.name), el('small', '', timeRange(item) + ' · ' + activeTicketsOf(item.id).length + ' de ' + item.capacity + ' cupos'))
     button.append(date, info)
     list.append(button)
   }
@@ -109,22 +112,33 @@ function render() {
   renderEvents()
   const info = event()
   const tickets = ticketsOf(current)
-  get('date').textContent = dateLabel(info.date)
+  const activeTickets = tickets.filter(ticket => !ticket.cancelled)
+  get('date').textContent = dateLabel(info.date) + ' · ' + timeRange(info)
   get('eventName').textContent = info.name
-  get('capacity').textContent = tickets.length === info.capacity
+  const occupancy = Math.round(100 * activeTickets.length / info.capacity)
+  const remaining = info.capacity - activeTickets.length
+  const isFull = remaining === 0
+  const isNearlyFull = occupancy >= 80 && !isFull
+  const regularStatus = activeTickets.length + ' de ' + info.capacity + ' cupos reservados'
+  const capacityStatus = isFull
     ? 'Aforo completo · ' + info.capacity + ' entradas'
-    : tickets.length + ' de ' + info.capacity + ' cupos reservados'
+    : isNearlyFull
+      ? 'Pocos cupos · ' + remaining + (remaining === 1 ? ' cupo disponible' : ' cupos disponibles')
+      : regularStatus
+  get('capacity').textContent = capacityStatus + ' · ' + occupancy + '% ocupado'
   const meter = get('meter')
+  meter.classList.toggle('near-full', isNearlyFull)
+  meter.classList.toggle('full', isFull)
   meter.setAttribute('aria-valuemax', String(info.capacity))
-  meter.setAttribute('aria-valuenow', String(tickets.length))
-  meter.firstElementChild.style.width = (100 * tickets.length / info.capacity) + '%'
-  get('issue').disabled = tickets.length >= info.capacity
+  meter.setAttribute('aria-valuenow', String(activeTickets.length))
+  meter.firstElementChild.style.width = (100 * activeTickets.length / info.capacity) + '%'
+  get('issue').disabled = activeTickets.length >= info.capacity
   const stats = get('stats')
   stats.replaceChildren()
   for (const [key, name, count] of [
-    ['ticket', 'Entradas emitidas', tickets.length],
-    ['person', 'Cupos libres', info.capacity - tickets.length],
-    ['ok', 'Ingresos', tickets.filter(t => t.checkedIn).length]
+    ['ticket', 'Entradas vigentes', activeTickets.length],
+    ['person', 'Cupos libres', remaining],
+    ['ok', 'Ingresos', activeTickets.filter(t => t.checkedIn).length]
   ]) {
     const item = el('div', 'stat ' + key)
     const value = el('div')
@@ -138,7 +152,7 @@ function renderList() {
   const filter = get('filter').value
   const list = ticketsOf(current).filter(t =>
     matches(t.name + ' ' + t.code, get('find').value) &&
-    (filter === 'all' || t.checkedIn === (filter === 'in')))
+    (filter === 'all' || (filter === 'cancelled' ? t.cancelled : !t.cancelled && t.checkedIn === (filter === 'in'))))
   const start = page * size
   const table = el('table')
   const labels = table.createTHead().insertRow()
@@ -149,9 +163,10 @@ function renderList() {
     const person = row.insertCell()
     person.append(el('strong', '', ticket.name), el('small', 'mobileCode', ticket.code))
     row.insertCell().append(el('code', '', ticket.code))
-    row.insertCell().append(el('span', ticket.checkedIn ? 'badge green' : 'badge', ticket.checkedIn ? 'Ingresó' : 'Pendiente'))
-    const view = action('Ver QR', 'ghost', () => showTicket(ticket), 'qr')
-    view.setAttribute('aria-label', 'Ver QR de ' + ticket.name)
+    const status = ticket.cancelled ? ['badge red', 'Anulada'] : ticket.checkedIn ? ['badge green', 'Ingresó'] : ['badge', 'Pendiente']
+    row.insertCell().append(el('span', status[0], status[1]))
+    const view = action(ticket.cancelled ? 'Ver estado' : 'Ver QR', 'ghost', () => showTicket(ticket), ticket.cancelled ? null : 'qr')
+    view.setAttribute('aria-label', (ticket.cancelled ? 'Ver estado de ' : 'Ver QR de ') + ticket.name)
     row.insertCell().append(view)
   }
   get('roster').replaceChildren(list.length ? table : el('p', 'empty', ticketsOf(current).length
@@ -222,16 +237,22 @@ function eventForm(edit) {
   form(edit ? 'Editar evento' : 'Crear evento', edit ? 'Guardar cambios' : 'Crear evento', [
     field('Nombre del evento', 'name', 'text', info?.name),
     field('Fecha', 'date', 'date', info?.date),
+    field('Hora de inicio', 'startTime', 'time', info ? timeLabel(info.startTime) : '09:00'),
+    field('Hora de fin', 'endTime', 'time', info ? timeLabel(info.endTime) : '10:00'),
     field('Aforo máximo', 'capacity', 'number', info?.capacity)
   ], async values => {
     const id = info?.id ?? uid()
     const capacity = Number(values.capacity)
-    if (capacity < ticketsOf(id).length) {
-      get('error').textContent = 'El aforo debe cubrir todas las entradas emitidas.'
+    if (values.endTime <= values.startTime) {
+      get('error').textContent = 'La hora de fin debe ser posterior a la de inicio.'
+      return
+    }
+    if (capacity < activeTicketsOf(id).length) {
+      get('error').textContent = 'El aforo debe cubrir todas las entradas vigentes.'
       return
     }
     const draft = structuredClone(data)
-    const item = {id, name:values.name, date:values.date, capacity}
+    const item = {id, name:values.name, date:values.date, startTime:values.startTime, endTime:values.endTime, capacity}
     if (edit) draft.events = draft.events.map(ev => ev.id === id ? item : ev)
     else draft.events.unshift(item)
     await commit(draft, id)
@@ -243,13 +264,13 @@ get('edit').onclick = () => eventForm(true)
 get('issue').onclick = () => form('Emitir entrada', 'Emitir entrada', [
   el('p', 'context', event().name), field('Alias del participante', 'name', 'text')
 ], async values => {
-  if (ticketsOf(current).length >= event().capacity) {
+  if (activeTicketsOf(current).length >= event().capacity) {
     get('error').textContent = 'Se alcanzó el aforo del evento.'
     return
   }
   let code
   do { code = 'PASE-' + uid().slice(0, 8).toUpperCase() } while (data.tickets.some(t => t.code === code))
-  const ticket = {id: uid(), eventId: current, name: values.name, code, checkedIn:false}
+  const ticket = {id: uid(), eventId: current, name: values.name, code, checkedIn:false, cancelled:false}
   const draft = structuredClone(data)
   draft.tickets.unshift(ticket)
   await commit(draft)
@@ -257,30 +278,53 @@ get('issue').onclick = () => form('Emitir entrada', 'Emitir entrada', [
 })
 function showTicket(ticket) {
   const card = el('div', 'pass')
-  card.append(el('h4', '', event().name), el('p', '', dateLabel(event().date)),
+  card.append(el('h4', '', event().name), el('p', '', dateLabel(event().date) + ' · ' + timeRange(event())),
     el('strong', '', ticket.name), el('code', '', ticket.code))
-  const canvas = el('canvas')
-  canvas.setAttribute('aria-label', 'Código QR de la entrada ' + ticket.code)
-  const q = new window.QRCode(-1, window.QRErrorCorrectLevel.M)
-  q.addData(ticket.code)
-  q.make()
-  const count = q.getModuleCount()
-  const side = (count + 8) * 10
-  canvas.width = canvas.height = side
-  const ctx = canvas.getContext('2d')
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, side, side)
-  ctx.fillStyle = '#080d20'
-  for (let row=0; row<count; row++) {
-    for (let col=0; col<count; col++) {
-      if (q.isDark(row, col)) ctx.fillRect((col + 4)*10, (row + 4)*10, 10, 10)
+  if (ticket.cancelled) {
+    card.append(el('p', 'cancelledNote', 'Entrada anulada. Este código ya no permite el ingreso.'))
+  } else {
+    const canvas = el('canvas')
+    canvas.setAttribute('aria-label', 'Código QR de la entrada ' + ticket.code)
+    const q = new window.QRCode(-1, window.QRErrorCorrectLevel.M)
+    q.addData(ticket.code)
+    q.make()
+    const count = q.getModuleCount()
+    const side = (count + 8) * 10
+    canvas.width = canvas.height = side
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, side, side)
+    ctx.fillStyle = '#080d20'
+    for (let row=0; row<count; row++) {
+      for (let col=0; col<count; col++) {
+        if (q.isDark(row, col)) ctx.fillRect((col + 4)*10, (row + 4)*10, 10, 10)
+      }
     }
+    card.append(canvas, el('small', '', ticket.checkedIn ? 'Ingreso registrado' : 'Pendiente de ingreso'))
   }
-  card.append(canvas, el('small', '', ticket.checkedIn ? 'Ingreso registrado' : 'Pendiente de ingreso'))
   const controls = el('div','actions')
-  controls.append(action('Imprimir', 'outline', () => window.print()))
-  if (!ticket.checkedIn) controls.append(action('Validar código', '', () => validate(ticket.code), 'scan'))
+  if (!ticket.cancelled) controls.append(action('Imprimir', 'outline', () => window.print()))
+  if (!ticket.cancelled && !ticket.checkedIn) {
+    controls.append(action('Validar código', '', () => validate(ticket.code), 'scan'))
+    controls.append(action('Anular entrada', 'danger', () => cancelTicket(ticket.id)))
+  }
   popup('Entrada individual', card, controls)
+}
+async function cancelTicket(id) {
+  const existing = data.tickets.find(item => item.id === id)
+  if (!existing || existing.cancelled || existing.checkedIn) return
+  if (!window.confirm('¿Anular esta entrada? Su QR quedará inválido y el cupo volverá a estar disponible.')) return
+  const draft = structuredClone(data)
+  const ticket = draft.tickets.find(item => item.id === id)
+  ticket.cancelled = true
+  try {
+    await commit(draft)
+  } catch {
+    get('error').textContent = 'No se pudo anular la entrada. Revisa la conexión y vuelve a intentarlo.'
+    return
+  }
+  popup('Entrada anulada', el('h4', '', ticket.name),
+    el('p', 'context', 'El QR quedó invalidado y el cupo está disponible.'))
 }
 function validate(initial = '') {
   form('Control de acceso', 'Confirmar ingreso', [
@@ -290,6 +334,10 @@ function validate(initial = '') {
     const t = draft.tickets.find(item => item.code.toUpperCase() === values.code.toUpperCase())
     if (!t || t.eventId !== current) {
       get('error').textContent = 'El código no corresponde a este evento.'
+      return
+    }
+    if (t.cancelled) {
+      get('error').textContent = 'Esta entrada fue anulada. Se rechazó el ingreso.'
       return
     }
     if (t.checkedIn) {
